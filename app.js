@@ -751,16 +751,32 @@ function renderTimer() {
   if (el.textContent !== text) {
     el.textContent = text;
     el.classList.toggle('long', text.length >= 6);
+    el.classList.toggle('mid', text.length === 5);   // e.g. 10:00 or −0:05
   }
   const over = ms <= 0;
   if (!$('screen-game').classList.contains('hidden')) {
     document.body.classList.toggle('overtime', over);
   }
+  renderRing(ms, over);
   if (over && game.runningSince != null && !game.alerted) {
     game.alerted = true;
     saveGame();
     if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
   }
+}
+
+/* Countdown ring round the Next player button: full at the start of the turn, empties as the
+ * time runs out; full and red in overtime. */
+const RING_C = 2 * Math.PI * 36;   // circumference of the r=36 ring
+function renderRing(ms, over) {
+  const ring = $('ring-prog');
+  const total = secondsForTurn(game.entries, game.turn) * 1000;
+  const frac = over ? 1 : Math.max(0, Math.min(1, ms / total));
+  ring.style.strokeDasharray = `${RING_C}`;
+  ring.style.strokeDashoffset = `${RING_C * (1 - frac)}`;
+  const btn = $('btn-next');
+  btn.classList.toggle('over', over);
+  btn.classList.toggle('paused', game.runningSince == null);
 }
 
 function tick() {
