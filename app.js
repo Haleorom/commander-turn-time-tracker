@@ -818,9 +818,6 @@ armConfirm($('btn-end'), 'Tap again to end', () => {
 
 /* ---------- LIFE ---------- */
 
-const KEY_LAYOUT = 'ctt.layout';   // { [playerCount]: [{ x, y, rot }] }, x/y = bar centre as a fraction of the viewport, rot in degrees
-const SIDE_STRIP = 0;              // horizontal margin kept free at the screen edges
-const ROT_SNAP = 6;                // degrees: free rotation snaps to 0/90/180/270 when this close
 let editMode = false;
 let topZ = 1;                      // bar being moved/rotated comes to the front
 
@@ -1123,17 +1120,27 @@ $('cmd-save-out').addEventListener('click', () => applyCmd(true));
 $('cmd-cancel').addEventListener('click', closeCmdPopup);
 $('cmd-popup').addEventListener('click', (e) => { if (e.target.id === 'cmd-popup') closeCmdPopup(); });
 
-/* ---------- FREE LIFE BARS (custom layout) ---------- */
+/* ---------- DOCKED PLAYER CARDS (custom layout) ----------
+ * Cards are attached to the sides of the play area (between the header and the Undo/Next buttons)
+ * and always face outwards, towards the player sitting on that side:
+ *   bottom 0°, left 90°, top 180°, right 270°.
+ * A card is stored as { edge, t, scale }: t = 0…1 along its side, measured left→right (top/bottom)
+ * or top→bottom (left/right). Dragging a card slides it along the sides, round the corners too. */
+const KEY_SIDE_LAYOUT = 'ctt.sideLayout';   // separate from the free layout of earlier versions
+const EDGE_ROT = { bottom: 0, left: 90, top: 180, right: 270 };
+const EDGE_GAP = 4;                         // px between a card and the side it is attached to
+
 function getLayout() {
   if (!game) return null;
-  const l = store.get(KEY_LAYOUT, {})[game.players.length];
-  return Array.isArray(l) && l.length === game.players.length ? l : null;
+  const l = store.get(KEY_SIDE_LAYOUT, {})[game.players.length];
+  return Array.isArray(l) && l.length === game.players.length && l.every((c) => c && EDGE_ROT[c.edge] != null)
+    ? l : null;
 }
 
 function setLayout(layout) {
-  const all = store.get(KEY_LAYOUT, {});
+  const all = store.get(KEY_SIDE_LAYOUT, {});
   if (layout) all[game.players.length] = layout; else delete all[game.players.length];
-  store.set(KEY_LAYOUT, all);
+  store.set(KEY_SIDE_LAYOUT, all);
 }
 
 function visibleGameScreen() {
@@ -1141,33 +1148,66 @@ function visibleGameScreen() {
   return null;
 }
 
-// Keep a bar (centre cx, cy, any rotation) fully on screen and off the side strips.
-function clampCenter(bar, rot, cx, cy, scale = 1) {
-  const W = window.innerWidth;
-  const H = window.innerHeight;
-  const rad = (rot * Math.PI) / 180;
-  const c = Math.abs(Math.cos(rad));
-  const s = Math.abs(Math.sin(rad));
-  const w = bar.offsetWidth * scale;
-  const h = bar.offsetHeight * scale;
-  const hw = (w * c + h * s) / 2;
-  const hh = (w * s + h * c) / 2;
-  const minX = SIDE_STRIP + hw;
-  const maxX = W - SIDE_STRIP - hw;
-  const minY = hh;
-  const maxY = H - hh;
+// The play area the cards are attached to: below the header, above the Undo/Next buttons.
+function playArea() {
+  const header = $('screen-game').querySelector('.game-bar').getBoundingClientRect();
+  const footerEl = $('screen-game').querySelector('.game-actions');
+  const footer = footerEl.getBoundingClientRect();
+  const bottom = footer.height > 0 ? footer.top : window.innerHeight;
   return {
-    x: minX > maxX ? W / 2 : Math.min(maxX, Math.max(minX, cx)),
-    y: minY > maxY ? H / 2 : Math.min(maxY, Math.max(minY, cy)),
+    left: EDGE_GAP,
+    right: window.innerWidth - EDGE_GAP,
+    top: header.bottom + EDGE_GAP,
+    bottom: bottom - EDGE_GAP,
   };
 }
 
-function placeBar(bar, pos) {
+// Card size before rotation (w = along its side, h = thickness).
+function cardSize(bar, pos) {
   const sc = pos.scale || 1;
-  const c = clampCenter(bar, pos.rot, pos.x * window.innerWidth, pos.y * window.innerHeight, sc);
+  return { w: bar.offsetWidth * sc, h: bar.offsetHeight * sc };
+}
+
+/* Centre of a card on its side. Left/right cards keep out of the corners (by one card thickness),
+ * so they don't overlap the cards on the top and bottom sides. */
+function cardCenter(bar, pos) {
+  const A = playArea();
+  const { w, h } = cardSize(bar, pos);
+  const t = Math.min(1, Math.max(0, pos.t));
+  if (pos.edge === 'bottom' || pos.edge === 'top') {
+    const span = Math.max(0, A.right - A.left - w);
+    const x = A.left + w / 2 + t * span;
+    return { x, y: pos.edge === 'bottom' ? A.bottom - h / 2 : A.top + h / 2 };
+  }
+  const from = A.top + h;
+  const span = Math.max(0, A.bottom - h - from - w);
+  const y = from + w / 2 + t * span;
+  return { x: pos.edge === 'left' ? A.left + h / 2 : A.right - h / 2, y };
+}
+
+// Nearest side to a point, and the position along it (used while dragging).
+function snapToSide(bar, pos, px, py) {
+  const A = playArea();
+  const { w, h } = cardSize(bar, pos);
+  const d = { left: px - A.left, right: A.right - px, top: py - A.top, bottom: A.bottom - py };
+  const edge = Object.keys(d).reduce((a, b) => (d[b] < d[a] ? b : a));
+  let t;
+  if (edge === 'bottom' || edge === 'top') {
+    const span = A.right - A.left - w;
+    t = span > 0 ? (px - A.left - w / 2) / span : 0.5;
+  } else {
+    const from = A.top + h;
+    const span = A.bottom - h - from - w;
+    t = span > 0 ? (py - from - w / 2) / span : 0.5;
+  }
+  return { edge, t: Math.round(Math.min(1, Math.max(0, t)) * 1000) / 1000 };
+}
+
+function placeBar(bar, pos) {
+  const c = cardCenter(bar, pos);
   bar.style.left = c.x + 'px';
   bar.style.top = c.y + 'px';
-  bar.style.transform = `translate(-50%, -50%) rotate(${pos.rot}deg) scale(${sc})`;
+  bar.style.transform = `translate(-50%, -50%) rotate(${EDGE_ROT[pos.edge]}deg) scale(${pos.scale || 1})`;
 }
 
 function renderBars(rebuild) {
@@ -1176,6 +1216,7 @@ function renderBars(rebuild) {
   const scr = visibleGameScreen();
   const active = !!(game && scr && (layout || editMode));
   layer.classList.toggle('hidden', !active);
+  $('screen-game').classList.toggle('docked', active);
   $('life-strip').classList.toggle('hidden', active && scr === 'game');
   $('edit-bar').classList.toggle('hidden', !(editMode && scr));
   $('btn-layout-game').classList.toggle('hidden', editMode);
@@ -1186,17 +1227,12 @@ function renderBars(rebuild) {
     game.players.forEach((_, p) => {
       const bar = createLifeRow(p);
       bar.classList.add('free-bar', 'mini-bar');
-      const rot = document.createElement('button');
-      rot.className = 'rot-btn';
-      rot.textContent = '⟳';
-      rot.setAttribute('aria-label', 'Drag to rotate, tap for 90°');
-      rot.addEventListener('pointerdown', (e) => startRotate(e, bar, p));
       const size = document.createElement('button');
       size.className = 'size-btn';
       size.textContent = '⤡';
       size.setAttribute('aria-label', 'Drag to resize, tap for 100%');
       size.addEventListener('pointerdown', (e) => startResize(e, bar, p));
-      bar.append(rot, size);
+      bar.append(size);
       bar.addEventListener('pointerdown', (e) => startBarDrag(e, bar, p));
       layer.appendChild(bar);
     });
@@ -1209,53 +1245,48 @@ function renderBars(rebuild) {
   });
 }
 
-function enterEditMode() {
-  if (!game) return;
-  if (!getLayout()) {
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    const widgets = [...$('life-strip').children];
-    if (widgets.length && widgets[0].getBoundingClientRect().width > 0) {
-      // From the timer screen: start exactly where the default widgets are.
-      setLayout(widgets.map((w) => {
-        const r = w.getBoundingClientRect();
-        return { x: (r.left + r.width / 2) / W, y: (r.top + r.height / 2) / H, rot: 0 };
-      }));
-    } else {
-      setLayout(defaultGridLayout());
+/* First layout: cards spread evenly round the sides, clockwise in turn order,
+ * starting from the middle of the bottom side. */
+function defaultSideLayout() {
+  const A = playArea();
+  const W = A.right - A.left;
+  const H = A.bottom - A.top;
+  const P = 2 * (W + H);
+  const n = game.players.length;
+  // Probe a real card for its size (snapToSide needs it).
+  $('bars-layer').classList.remove('hidden');
+  const probe = createLifeRow(0);
+  probe.classList.add('free-bar', 'mini-bar');
+  probe.style.visibility = 'hidden';
+  $('bars-layer').appendChild(probe);
+  const pos = { scale: 1 };
+  const layout = game.players.map((_, i) => {
+    // Walk the perimeter clockwise from the bottom centre: bottom → left → top → right → bottom.
+    let s = (i * P) / n;
+    let px;
+    let py;
+    const legs = [
+      [W / 2, (d) => [A.left + W / 2 - d, A.bottom]],
+      [H, (d) => [A.left, A.bottom - d]],
+      [W, (d) => [A.left + d, A.top]],
+      [H, (d) => [A.right, A.top + d]],
+      [W / 2, (d) => [A.right - d, A.bottom]],
+    ];
+    for (const [len, at] of legs) {
+      if (s <= len) { [px, py] = at(s); break; }
+      s -= len;
     }
-  }
-  editMode = true;
-  renderLifeStrip(true);
+    return { ...snapToSide(probe, pos, px, py), scale: 1 };
+  });
+  probe.remove();
+  return layout;
 }
 
-/* Two centred columns, like the timer screen's default widgets (sizes measured from a real bar). */
-function defaultGridLayout() {
-  const W = window.innerWidth;
-  const H = window.innerHeight;
-  $('bars-layer').classList.remove('hidden');
-  let w = 0;
-  let h = 0;
-  game.players.forEach((_, p) => {             // tallest widget (commander damage lines add height)
-    const probe = createLifeRow(p);
-    probe.classList.add('free-bar', 'mini-bar');
-    probe.style.visibility = 'hidden';
-    $('bars-layer').appendChild(probe);
-    updateLifeRow(probe, p);
-    w = Math.max(w, probe.offsetWidth);
-    h = Math.max(h, probe.offsetHeight);
-    probe.remove();
-  });
-  const n = game.players.length;
-  const rows = Math.ceil(n / 2);
-  const gap = 8;                    // same as the timer screen grid
-  const top = Math.max(h / 2, H * 0.55 - (rows * h + (rows - 1) * gap) / 2 + h / 2);
-  return game.players.map((_, i) => {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
-    const x = W / 2 + (col === 0 ? -1 : 1) * (w / 2 + gap / 2);
-    return { x: x / W, y: (top + row * (h + gap)) / H, rot: 0 };
-  });
+function enterEditMode() {
+  if (!game) return;
+  if (!getLayout()) setLayout(defaultSideLayout());
+  editMode = true;
+  renderLifeStrip(true);
 }
 
 function exitEditMode() {
@@ -1263,59 +1294,8 @@ function exitEditMode() {
   renderLifeStrip(true);
 }
 
-function normalizeAngle(a) {
-  return ((a % 360) + 360) % 360;
-}
-
-function snapAngle(a) {
-  const n = normalizeAngle(a);
-  const nearest = Math.round(n / 90) * 90;
-  return Math.abs(n - nearest) <= ROT_SNAP ? nearest % 360 : n;
-}
-
-/* Rotation handle: drag around the bar to rotate freely (snaps near 0/90/180/270), tap = +90°. */
-function startRotate(e, bar, p) {
-  if (!editMode || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  e.preventDefault();
-  e.stopPropagation();
-  const layout = getLayout();
-  const pos = layout[p];
-  const handle = e.currentTarget;
-  bar.style.zIndex = ++topZ;
-  const box = bar.getBoundingClientRect();
-  const cx = box.left + box.width / 2;
-  const cy = box.top + box.height / 2;
-  const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI;
-  const startRot = pos.rot;
-  const sx = e.clientX;
-  const sy = e.clientY;
-  let moved = false;
-  handle.setPointerCapture(e.pointerId);
-  const move = (ev) => {
-    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
-    moved = true;
-    const a = Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI;
-    pos.rot = snapAngle(startRot + a - startAngle);
-    placeBar(bar, pos);
-  };
-  const up = () => {
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    handle.removeEventListener('pointercancel', up);
-    if (!moved) {
-      pos.rot = normalizeAngle(Math.round((pos.rot + 90) / 90) * 90);   // tap: next quarter turn
-      placeBar(bar, pos);
-    }
-    pos.rot = Math.round(pos.rot * 10) / 10;
-    setLayout(layout);
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
-  handle.addEventListener('pointercancel', up);
-}
-
-/* Resize handle: drag away from the bar's centre to grow it, towards it to shrink (70%–200%);
- * tap = back to 100%. Distance-based, so it works at any rotation. */
+/* Resize handle: drag away from the card's centre to grow it, towards it to shrink (70%–200%);
+ * tap = back to 100%. The card stays attached to its side. */
 const MIN_SCALE = 0.7;
 const MAX_SCALE = 2;
 
@@ -1349,10 +1329,6 @@ function startResize(e, bar, p) {
     handle.removeEventListener('pointercancel', up);
     if (!moved) pos.scale = 1;
     pos.scale = Math.round(pos.scale * 100) / 100;
-    // Keep the stored centre where the (possibly clamped) bar really is.
-    const c = clampCenter(bar, pos.rot, pos.x * window.innerWidth, pos.y * window.innerHeight, pos.scale);
-    pos.x = c.x / window.innerWidth;
-    pos.y = c.y / window.innerHeight;
     placeBar(bar, pos);
     setLayout(layout);
   };
@@ -1361,23 +1337,17 @@ function startResize(e, bar, p) {
   handle.addEventListener('pointercancel', up);
 }
 
+/* Drag: the card follows the finger along the nearest side (and turns to face that side). */
 function startBarDrag(e, bar, p) {
   if (!editMode || (e.pointerType === 'mouse' && e.button !== 0)) return;
   e.preventDefault();
   const layout = getLayout();
   const pos = layout[p];
-  const startX = e.clientX;
-  const startY = e.clientY;
-  const W = window.innerWidth;
-  const H = window.innerHeight;
-  const origin = clampCenter(bar, pos.rot, pos.x * W, pos.y * H, pos.scale || 1);
   bar.setPointerCapture(e.pointerId);
   bar.style.zIndex = ++topZ;
   bar.classList.add('dragging');
   const move = (ev) => {
-    const c = clampCenter(bar, pos.rot, origin.x + ev.clientX - startX, origin.y + ev.clientY - startY, pos.scale || 1);
-    pos.x = c.x / W;
-    pos.y = c.y / H;
+    Object.assign(pos, snapToSide(bar, pos, ev.clientX, ev.clientY));
     placeBar(bar, pos);
   };
   const up = () => {

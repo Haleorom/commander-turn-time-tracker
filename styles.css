@@ -697,3 +697,9 @@ input.invalid { outline: 2px solid #ff8a80; }
 .free-bar.editing .size-btn { display: block; }
 .free-bar.editing .rot-btn { touch-action: none; }
 .free-bar.editing button.size-btn { pointer-events: auto; }
+
+/* Docked cards: when cards sit on the sides, the timer in the middle gets a bit smaller
+ * so it fits between the left and right cards. */
+.docked .timer { font-size: min(17vw, 22vh); }
+.docked .timer.long { font-size: min(11vw, 16vh); }
+.docked .player-name { font-size: 1.3rem; }
