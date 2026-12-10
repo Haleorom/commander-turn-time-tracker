@@ -1369,12 +1369,10 @@ function visibleGameScreen() {
   return null;
 }
 
-// The play area the cards are attached to: below the header, above the Undo/Next buttons.
+// The play area the cards are attached to: below the header, down to the bottom of the screen.
 function playArea() {
   const header = $('screen-game').querySelector('.game-bar').getBoundingClientRect();
-  const footerEl = $('screen-game').querySelector('.game-actions');
-  const footer = footerEl.getBoundingClientRect();
-  const bottom = footer.height > 0 ? footer.top : window.innerHeight;
+  const bottom = window.innerHeight;   // Undo/Next sit in the middle now, so cards reach the bottom edge
   return {
     left: EDGE_GAP,
     right: window.innerWidth - EDGE_GAP,
@@ -1509,6 +1507,7 @@ function renderBars(rebuild) {
   $('screen-game').classList.toggle('docked', active);
   $('life-strip').classList.toggle('hidden', active && scr === 'game');
   $('edit-bar').classList.toggle('hidden', !(editMode && scr));
+  $('screen-game').classList.toggle('layout-editing', !!(editMode && scr));
   $('btn-layout-game').classList.toggle('hidden', editMode);
   if (!active) { layer.innerHTML = ''; return; }
 

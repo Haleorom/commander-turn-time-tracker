@@ -864,3 +864,38 @@ input.invalid { outline: 2px solid #ff8a80; }
 .cmdlist-rows .cmd-line.zero .cmd-name, .cmdlist-rows .cmd-line.zero .cmd-val { opacity: .5; }
 /* With cards on the sides, the hint under the timer wraps to fit between them */
 .docked .hint { max-width: calc(100vw - 2 * 112px); }
+
+/* Undo above the timer, Next player under it (centre column, between the side cards) */
+.game-main { gap: 6px; padding-bottom: var(--safe-bottom); }
+.turn-undo {
+  min-height: 40px;
+  padding: 6px 18px;
+  font-size: .95rem;
+  background: var(--panel-2);
+  margin-bottom: 4px;
+}
+.turn-next {
+  width: min(150px, 40vw);
+  min-height: 60px;
+  margin-top: 8px;
+  border-radius: 16px;
+}
+.turn-undo.invisible { visibility: hidden; }
+
+/* Layout mode: Reset / Done sit in the free centre (cards now reach the bottom edge);
+ * the timer column is hidden meanwhile. */
+.edit-toolbar, .edit-toolbar.on-game {
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
+  width: min(220px, calc(100vw - 2 * 112px));
+  border-radius: 16px;
+  padding: 12px;
+  background: rgba(31, 35, 42, .96);
+  box-shadow: 0 6px 22px rgba(0,0,0,.5);
+}
+.edit-toolbar .edit-buttons { flex-direction: column; }
+.edit-toolbar > span { text-align: center; }
+.layout-editing .game-main { visibility: hidden; }
