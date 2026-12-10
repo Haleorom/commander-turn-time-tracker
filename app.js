@@ -981,18 +981,30 @@ function openCmdList(p, row) {
   const look = lookOf(game, p);
   $('cmdlist-title').textContent = game.players[p];
   $('cmdlist-title').style.color = look.color;
+  // One editable row per attacker. Rows stay while the popup is open, even at 0, so a mistake
+  // can be fixed in both directions.
   game.cmd[p].forEach((dmg, src) => {
     if (dmg <= 0) return;
     const sl = lookOf(game, src);
     const line = document.createElement('div');
-    line.className = 'cmd-line' + (dmg >= CMD_LETHAL ? ' lethal' : '');
+    line.className = 'cmd-line';
+    line.dataset.src = src;
+    const minus = Object.assign(document.createElement('button'), { className: 'btn cmd-step', textContent: '−' });
+    const plus = Object.assign(document.createElement('button'), { className: 'btn cmd-step', textContent: '+' });
+    minus.setAttribute('aria-label', `Less commander damage from ${game.players[src]}`);
+    plus.setAttribute('aria-label', `More commander damage from ${game.players[src]}`);
+    attachRepeatPress(minus, () => editCmd(p, src, -1));
+    attachRepeatPress(plus, () => editCmd(p, src, +1));
     line.append(
       makeBadge(sl.color, sl.icon, 'xs'),
       Object.assign(document.createElement('span'), { className: 'cmd-name', textContent: game.players[src] }),
-      Object.assign(document.createElement('span'), { className: 'cmd-val', textContent: `– ${dmg}` }),
+      minus,
+      Object.assign(document.createElement('span'), { className: 'cmd-val' }),
+      plus,
     );
     list.appendChild(line);
   });
+  updateCmdListValues();
   $('cmdlist-layer').classList.remove('hidden');
   // Same orientation as the card's content; placed beside the card, towards the centre.
   const rot = cardContentRotation(row, p);
@@ -1013,20 +1025,71 @@ function openCmdList(p, row) {
     x: Math.min(window.innerWidth - hw - 4, Math.max(hw + 4, px)),
     y: Math.min(window.innerHeight - hh - 4, Math.max(hh + 4, py)),
   });
-  // Move out along the card's "up" until the popup covers no card (falls back to the closest spot).
-  const cards = visibleCardPolygons();
+  // Move out along the card's "up" to the nearest spot that covers no card; when the screen is too
+  // crowded for that, use the spot that covers the fewest cards (nearest first).
+  const cards = visibleCardPolygons().filter((q) => !polygonsOverlap(q, rectPolygon(cx, cy, 2, 2, 0)));
+  // Candidates: further out along "up" and sideways along the card; score = cards covered first,
+  // then distance from the preferred spot right in front of the card.
+  const side = { x: Math.cos(rad), y: Math.sin(rad) };
+  const d0 = reachCard + bh / 2 + 8;
   let best = null;
-  for (let d = reachCard + bh / 2 + 8; d < reachCard + bh / 2 + 400; d += 8) {
-    const pt = onScreen(cx + up.x * d, cy + up.y * d);
-    best = best || pt;
-    const poly = rectPolygon(pt.x, pt.y, bw, bh, rot);
-    if (!cards.some((q) => polygonsOverlap(poly, q))) { best = pt; break; }
+  let bestScore = Infinity;
+  for (let d = d0; d < d0 + 320; d += 12) {
+    for (let k = 0; k <= 32; k++) {
+      const off = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 12;          // 0, -12, 12, -24, 24 …
+      const pt = onScreen(cx + up.x * d + side.x * off, cy + up.y * d + side.y * off);
+      const poly = rectPolygon(pt.x, pt.y, bw, bh, rot);
+      const hits = cards.filter((q) => polygonsOverlap(poly, q)).length;
+      const score = hits * 10000 + (d - d0) + Math.abs(off);
+      if (score < bestScore) { best = pt; bestScore = score; }
+    }
   }
   const x = best.x;
   const y = best.y;
   box.style.left = x + 'px';
   box.style.top = y + 'px';
   box.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`;
+}
+
+/* Edit a commander damage total from the list: + adds damage and takes the same life,
+ * − removes damage and gives the life back (never below 0). */
+function editCmd(dst, src, delta) {
+  if (!game) return;
+  const old = game.cmd[dst][src];
+  const total = Math.max(0, old + delta);
+  if (total === old) return;
+  game.cmd[dst][src] = total;
+  game.life[dst] -= total - old;
+  saveGame();
+  updateCmdListValues();
+  refreshLife();
+}
+
+function updateCmdListValues() {
+  if (cmdListPlayer == null || !game) return;
+  $('cmdlist-rows').querySelectorAll('.cmd-line').forEach((line) => {
+    const dmg = game.cmd[cmdListPlayer][Number(line.dataset.src)];
+    line.querySelector('.cmd-val').textContent = dmg;
+    line.classList.toggle('lethal', dmg >= CMD_LETHAL);
+    line.classList.toggle('zero', dmg === 0);
+  });
+}
+
+/* Press = one step, keep pressed = repeat. */
+function attachRepeatPress(btn, fn) {
+  let delay = null;
+  let interval = null;
+  const stop = () => { clearTimeout(delay); clearInterval(interval); delay = interval = null; };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    stop();
+    fn();
+    delay = setTimeout(() => { interval = setInterval(fn, 110); }, 450);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => btn.addEventListener(ev, stop));
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 /* Geometry helpers: the 4 corners of a rotated rectangle, and an overlap test (separating axes). */
