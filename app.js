@@ -1495,8 +1495,15 @@ function placeBar(bar, pos) {
 
 function renderBars(rebuild) {
   const layer = $('bars-layer');
-  const layout = getLayout();
   const scr = visibleGameScreen();
+  // Default: no saved layout yet → cards spread round the sides (instead of a pile under the timer).
+  let autoFit = false;
+  if (game && scr && !getLayout()) {
+    setLayout(defaultSideLayout());
+    autoFit = true;
+    rebuild = true;
+  }
+  const layout = getLayout();
   const active = !!(game && scr && (layout || editMode));
   layer.classList.toggle('hidden', !active);
   $('screen-game').classList.toggle('docked', active);
@@ -1526,6 +1533,24 @@ function renderBars(rebuild) {
     updateLifeRow(bar, p);
     if (lay) placeBar(bar, lay[p]);
   });
+  if (autoFit) fitDefaultLayout(layer);
+}
+
+/* A new default layout shrinks all cards together (down to 70%) until none overlap,
+ * e.g. 8 players on a small phone. */
+function fitDefaultLayout(layer) {
+  const lay = getLayout();
+  const bars = [...layer.children];
+  const overlapping = () => {
+    const polys = visibleCardPolygons();
+    return polys.some((a, i) => polys.some((b, j) => j > i && polygonsOverlap(a, b)));
+  };
+  for (let sc = 1; sc >= MIN_SCALE - 0.001; sc -= 0.05) {
+    lay.forEach((pos) => { pos.scale = Math.round(sc * 100) / 100; });
+    bars.forEach((bar, p) => placeBar(bar, lay[p]));
+    if (!overlapping()) break;
+  }
+  setLayout(lay);
 }
 
 /* First layout: cards spread evenly round the sides, clockwise in turn order,

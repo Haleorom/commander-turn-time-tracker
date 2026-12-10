@@ -1,5 +1,5 @@
 // Offline-first service worker. Bump VERSION whenever app files change.
-const VERSION = 'v18-side';
+const VERSION = 'v19-side';
 const CACHE = 'ctt-' + VERSION;
 const ASSETS = [
   './',
