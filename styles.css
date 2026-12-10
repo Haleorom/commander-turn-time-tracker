@@ -703,3 +703,105 @@ input.invalid { outline: 2px solid #ff8a80; }
 .docked .timer { font-size: min(17vw, 22vh); }
 .docked .timer.long { font-size: min(11vw, 16vh); }
 .docked .player-name { font-size: 1.3rem; }
+
+/* ---------- Card body (content wrapper) ---------- */
+.life-row.mini-bar { display: block; padding: 0; position: relative; }
+.mini-bar > .card-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas: "name name" "minus plus";
+  column-gap: 6px;
+  row-gap: 5px;
+  padding: 6px 6px 6px 8px;
+  position: relative;
+}
+.mini-bar .name { padding-right: 30px; }
+
+/* Commander damage: shield icon instead of rows */
+.cmd-list { display: none; }
+.cmd-icon {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #e0a93b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  z-index: 2;
+}
+.cmd-icon:active { background: rgba(255,255,255,.1); }
+.cmd-icon.lethal { color: #ff6b6b; }
+.cmd-icon.hidden { display: none; }
+
+.cmdlist-layer { position: fixed; inset: 0; z-index: 9; }
+.cmdlist {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  min-width: 180px;
+  max-width: 250px;
+  background: var(--panel-2);
+  border-radius: 14px;
+  padding: 8px 10px 10px 12px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.6);
+}
+.cmdlist-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: .9rem; }
+.cmdlist-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdlist-close { appearance: none; border: 0; background: transparent; color: var(--muted); font-size: 1.4rem; width: 34px; height: 34px; padding: 0; cursor: pointer; }
+.cmdlist-rows { display: flex; flex-direction: column; gap: 6px; }
+.cmdlist-rows .cmd-line { font-size: 1rem; color: var(--text); }
+.cmdlist-rows .cmd-line .cmd-val { margin-left: auto; padding-left: 12px; }
+
+/* ---------- Docked cards: attached to the side ----------
+ * Locally the attached side is always the card's bottom (corners: bottom + left). */
+.life-row.free-bar.mini-bar {
+  border: 0;
+  border-bottom: 5px solid var(--pc);
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -4px 14px rgba(0,0,0,.45);
+}
+.life-row.free-bar.mini-bar.current { box-shadow: inset 0 0 0 2px var(--pc), 0 -4px 14px rgba(0,0,0,.45); }
+.free-bar .size-btn { bottom: auto; left: auto; top: -14px; right: -14px; }
+
+/* Corner cards: square, attached to two sides, content turned 45° towards the corner */
+.life-row.free-bar.mini-bar.corner {
+  border-left: 5px solid var(--pc);
+  border-radius: 0 18px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 4px -4px 14px rgba(0,0,0,.45);
+}
+.life-row.free-bar.mini-bar.corner.current { box-shadow: inset 0 0 0 2px var(--pc), 4px -4px 14px rgba(0,0,0,.45); }
+.corner > .card-body {
+  width: 112px;
+  flex: none;
+  transform: rotate(45deg);
+  padding: 4px;
+  row-gap: 3px;
+}
+.corner .name { font-size: .78rem; min-height: 28px; }
+.corner .name .badge { width: 20px; height: 20px; font-size: 11px; }
+.corner .pm { height: 42px; }
+.corner .life-val { font-size: 1.5rem; }
+.corner .cmd-icon { width: 30px; height: 30px; top: 1px; right: 0; }
+.life-row.free-bar.mini-bar { position: absolute; }
+.mini-bar .name { padding-right: 4px; }
+.mini-bar.has-cmd .name { padding-right: 30px; }
+.cmdlist-sub { font-size: .75rem; color: var(--muted); margin: -4px 0 8px; }
+/* Compact corner content, so two corners and a card fit side by side on a phone */
+.corner > .card-body { width: 100px; padding: 3px; row-gap: 2px; column-gap: 4px; }
+.corner .name { font-size: .74rem; min-height: 24px; gap: 4px; }
+.corner .name .badge { width: 18px; height: 18px; font-size: 10px; }
+.corner .pm { height: 38px; font-size: 1.3rem; padding: 0 7px; }
+.corner .life-val { font-size: 1.4rem; }
+.corner .cmd-icon { width: 28px; height: 28px; top: 0; right: -2px; }
+.corner.has-cmd .name { padding-right: 24px; }

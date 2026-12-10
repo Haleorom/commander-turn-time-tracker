@@ -119,7 +119,8 @@ function show(name) {
   document.body.classList.remove('overtime');
   if (name === 'game') { acquireWakeLock(); } else { releaseWakeLock(); }
   editMode = false;                  // leaving a screen always ends repositioning
-  if (game) renderBars(true);
+  renderBars(true);                  // also hides the cards when no game is on screen
+  if (name !== 'game') { const l = $('cmdlist-layer'); if (l) l.classList.add('hidden'); }
   if (name === 'menu') renderMenu();
   window.scrollTo(0, 0);
 }
@@ -884,11 +885,26 @@ function createLifeRow(p) {
   plus.setAttribute('aria-label', `Increase ${name}'s life`);
   attachPm(minus, p, -1);
   attachPm(plus, p, +1);
-  const cmdList = document.createElement('div');
-  cmdList.className = 'cmd-list';
-  row.append(nm, minus, val, plus, cmdList);
+  // Shield: shown when the player has taken commander damage; opens the list.
+  const shield = document.createElement('button');
+  shield.className = 'cmd-icon hidden';
+  shield.innerHTML = SHIELD_SVG;
+  shield.setAttribute('aria-label', `${name}: commander damage taken`);
+  shield.addEventListener('pointerdown', (e) => e.stopPropagation());
+  shield.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!editMode) openCmdList(p, row);
+  });
+  // The content sits in an inner body, so a corner card can turn it 45° inside its square.
+  const body = document.createElement('div');
+  body.className = 'card-body';
+  body.append(nm, minus, val, plus, shield);
+  row.append(body);
   return row;
 }
+
+const SHIELD_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+  + '<path fill="currentColor" d="M12 2 4 5v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V5l-8-3z"/></svg>';
 
 function updateLifeRow(row, p) {
   row.classList.toggle('current', !game.noTimer && p === game.player);
@@ -896,29 +912,114 @@ function updateLifeRow(row, p) {
   const val = row.querySelector('.life-val');
   val.textContent = game.life[p];
   val.classList.toggle('low', game.life[p] <= 0);
-  renderCmdList(row.querySelector('.cmd-list'), p);
+  const taken = game.cmd[p];
+  const shield = row.querySelector('.cmd-icon');
+  shield.classList.toggle('hidden', !taken.some((d) => d > 0));
+  row.classList.toggle('has-cmd', taken.some((d) => d > 0));   // name leaves room for the shield
+  shield.classList.toggle('lethal', taken.some((d) => d >= CMD_LETHAL));
 }
 
-/* "🐉 Tobia – 7" for every player who dealt commander damage to p. */
-function renderCmdList(box, p) {
-  const taken = game.cmd[p];
-  const key = taken.join(',');
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  box.innerHTML = '';
-  taken.forEach((dmg, src) => {
+/* Commander damage list: a small popup next to the card, turned the same way as the card. */
+let cmdListPlayer = null;
+
+function openCmdList(p, row) {
+  cmdListPlayer = p;
+  const box = $('cmdlist');
+  const list = $('cmdlist-rows');
+  list.innerHTML = '';
+  const look = lookOf(game, p);
+  $('cmdlist-title').textContent = game.players[p];
+  $('cmdlist-title').style.color = look.color;
+  game.cmd[p].forEach((dmg, src) => {
     if (dmg <= 0) return;
-    const look = lookOf(game, src);
+    const sl = lookOf(game, src);
     const line = document.createElement('div');
     line.className = 'cmd-line' + (dmg >= CMD_LETHAL ? ' lethal' : '');
     line.append(
-      makeBadge(look.color, look.icon, 'xs'),
+      makeBadge(sl.color, sl.icon, 'xs'),
       Object.assign(document.createElement('span'), { className: 'cmd-name', textContent: game.players[src] }),
       Object.assign(document.createElement('span'), { className: 'cmd-val', textContent: `– ${dmg}` }),
     );
-    box.appendChild(line);
+    list.appendChild(line);
   });
+  $('cmdlist-layer').classList.remove('hidden');
+  // Same orientation as the card's content; placed beside the card, towards the centre.
+  const rot = cardContentRotation(row, p);
+  const rad = (rot * Math.PI) / 180;
+  const up = { x: Math.sin(rad), y: -Math.cos(rad) };          // the card's "up", in screen space
+  const r = row.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  box.style.transform = 'none';
+  const bw = box.offsetWidth;
+  const bh = box.offsetHeight;
+  const reachCard = (Math.abs(up.x) * r.width + Math.abs(up.y) * r.height) / 2;
+  const c = Math.abs(Math.cos(rad));
+  const sn = Math.abs(Math.sin(rad));
+  const hw = (bw * c + bh * sn) / 2;
+  const hh = (bw * sn + bh * c) / 2;
+  const onScreen = (px, py) => ({
+    x: Math.min(window.innerWidth - hw - 4, Math.max(hw + 4, px)),
+    y: Math.min(window.innerHeight - hh - 4, Math.max(hh + 4, py)),
+  });
+  // Move out along the card's "up" until the popup covers no card (falls back to the closest spot).
+  const cards = visibleCardPolygons();
+  let best = null;
+  for (let d = reachCard + bh / 2 + 8; d < reachCard + bh / 2 + 400; d += 8) {
+    const pt = onScreen(cx + up.x * d, cy + up.y * d);
+    best = best || pt;
+    const poly = rectPolygon(pt.x, pt.y, bw, bh, rot);
+    if (!cards.some((q) => polygonsOverlap(poly, q))) { best = pt; break; }
+  }
+  const x = best.x;
+  const y = best.y;
+  box.style.left = x + 'px';
+  box.style.top = y + 'px';
+  box.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`;
 }
+
+/* Geometry helpers: the 4 corners of a rotated rectangle, and an overlap test (separating axes). */
+function rectPolygon(cx, cy, w, h, deg) {
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]
+    .map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
+}
+
+function polygonsOverlap(P, Q) {
+  for (const poly of [P, Q]) {
+    for (let i = 0; i < 4; i++) {
+      const [x1, y1] = poly[i];
+      const [x2, y2] = poly[(i + 1) % 4];
+      const nx = y2 - y1;
+      const ny = x1 - x2;
+      const pa = P.map(([x, y]) => nx * x + ny * y);
+      const qa = Q.map(([x, y]) => nx * x + ny * y);
+      if (Math.max(...pa) <= Math.min(...qa) + 1 || Math.max(...qa) <= Math.min(...pa) + 1) return false;
+    }
+  }
+  return true;
+}
+
+// Every player card on screen (default grid or docked), as a polygon.
+function visibleCardPolygons() {
+  const rows = [...document.querySelectorAll('#bars-layer .life-row, #life-strip .life-row')];
+  return rows.filter((el) => el.offsetParent !== null || el.classList.contains('free-bar')).map((el) => {
+    const m = new DOMMatrix(getComputedStyle(el).transform);
+    const deg = (Math.atan2(m.b, m.a) * 180) / Math.PI;
+    const sc = Math.hypot(m.a, m.b) || 1;
+    const r = el.getBoundingClientRect();
+    return rectPolygon(r.left + r.width / 2, r.top + r.height / 2, el.offsetWidth * sc, el.offsetHeight * sc, deg);
+  }).filter((q) => q.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
+}
+
+function closeCmdList() {
+  $('cmdlist-layer').classList.add('hidden');
+  cmdListPlayer = null;
+}
+$('cmdlist-close').addEventListener('click', closeCmdList);
+$('cmdlist-layer').addEventListener('click', (e) => { if (e.target.id === 'cmdlist-layer') closeCmdList(); });
 
 /* Player menu popup */
 let menuPlayer = null;
@@ -1121,14 +1222,20 @@ $('cmd-cancel').addEventListener('click', closeCmdPopup);
 $('cmd-popup').addEventListener('click', (e) => { if (e.target.id === 'cmd-popup') closeCmdPopup(); });
 
 /* ---------- DOCKED PLAYER CARDS (custom layout) ----------
- * Cards are attached to the sides of the play area (between the header and the Undo/Next buttons)
- * and always face outwards, towards the player sitting on that side:
- *   bottom 0°, left 90°, top 180°, right 270°.
- * A card is stored as { edge, t, scale }: t = 0…1 along its side, measured left→right (top/bottom)
- * or top→bottom (left/right). Dragging a card slides it along the sides, round the corners too. */
+ * Cards are attached to the sides of the play area (between the header and the Undo/Next buttons):
+ * no gap, square corners and the player's colour band on the attached side, content facing the
+ * player sitting on that side: bottom 0°, left 90°, top 180°, right 270°.
+ * Near a corner a card becomes a square corner card attached to both sides, with its content
+ * turned 45° towards the corner.
+ * Stored per card as { edge, t, scale }: edge = bottom/left/top/right or bl/tl/tr/br (corners);
+ * t = 0…1 along a side, left→right (top/bottom) or top→bottom (left/right). */
 const KEY_SIDE_LAYOUT = 'ctt.sideLayout';   // separate from the free layout of earlier versions
-const EDGE_ROT = { bottom: 0, left: 90, top: 180, right: 270 };
-const EDGE_GAP = 4;                         // px between a card and the side it is attached to
+// Rotation of the card itself. Locally the attached side is always the card's bottom
+// (corner cards: bottom + left), so one set of styles works on every side.
+const EDGE_ROT = { bottom: 0, left: 90, top: 180, right: 270, bl: 0, tl: 90, tr: 180, br: 270 };
+const CORNERS = ['bl', 'tl', 'tr', 'br'];
+const isCorner = (edge) => CORNERS.includes(edge);
+const EDGE_GAP = 0;                         // cards touch the side they are attached to
 
 function getLayout() {
   if (!game) return null;
@@ -1162,32 +1269,67 @@ function playArea() {
   };
 }
 
-// Card size before rotation (w = along its side, h = thickness).
+// Side length of a corner card at 100%: the square that holds the 45°-turned content.
+function cornerSide(bar) {
+  const body = bar.querySelector('.card-body');
+  return Math.ceil((body.offsetWidth + body.offsetHeight) / Math.SQRT2) + 6;
+}
+
+let cornerCache = null;   // corner size at 100% (for keeping side cards out of the corners)
+function cornerSize() {
+  if (cornerCache) return cornerCache;
+  const probe = createLifeRow(0);
+  probe.classList.add('free-bar', 'mini-bar', 'corner');
+  probe.style.visibility = 'hidden';
+  $('bars-layer').classList.remove('hidden');
+  $('bars-layer').appendChild(probe);
+  cornerCache = cornerSide(probe);
+  probe.remove();
+  return cornerCache;
+}
+
+// Card size before rotation (w = along its side, h = thickness); corners are squares.
 function cardSize(bar, pos) {
   const sc = pos.scale || 1;
   return { w: bar.offsetWidth * sc, h: bar.offsetHeight * sc };
 }
 
-/* Centre of a card on its side. Left/right cards keep out of the corners (by one card thickness),
- * so they don't overlap the cards on the top and bottom sides. */
+/* Centre of a card. Left/right cards keep out of the corners, so they don't overlap the
+ * top/bottom cards or the corner cards. */
 function cardCenter(bar, pos) {
   const A = playArea();
   const { w, h } = cardSize(bar, pos);
+  if (isCorner(pos.edge)) {
+    return {
+      x: pos.edge === 'bl' || pos.edge === 'tl' ? A.left + w / 2 : A.right - w / 2,
+      y: pos.edge === 'tl' || pos.edge === 'tr' ? A.top + h / 2 : A.bottom - h / 2,
+    };
+  }
   const t = Math.min(1, Math.max(0, pos.t));
   if (pos.edge === 'bottom' || pos.edge === 'top') {
     const span = Math.max(0, A.right - A.left - w);
     const x = A.left + w / 2 + t * span;
     return { x, y: pos.edge === 'bottom' ? A.bottom - h / 2 : A.top + h / 2 };
   }
-  const from = A.top + h;
-  const span = Math.max(0, A.bottom - h - from - w);
+  const clear = Math.max(h, cornerSize());
+  const from = A.top + clear;
+  const span = Math.max(0, A.bottom - clear - from - w);
   const y = from + w / 2 + t * span;
   return { x: pos.edge === 'left' ? A.left + h / 2 : A.right - h / 2, y };
 }
 
-// Nearest side to a point, and the position along it (used while dragging).
+// Where a card goes for a finger at (px, py): a corner if the finger is in one, else the nearest side.
 function snapToSide(bar, pos, px, py) {
   const A = playArea();
+  const zone = cornerSize() * (pos.scale || 1);
+  const nearL = px - A.left < zone;
+  const nearR = A.right - px < zone;
+  const nearT = py - A.top < zone;
+  const nearB = A.bottom - py < zone;
+  if ((nearL || nearR) && (nearT || nearB)) {
+    return { edge: (nearT ? 't' : 'b') + (nearL ? 'l' : 'r'), t: 0 };
+  }
+  setCardShape(bar, 'bottom');                  // measure as a side card
   const { w, h } = cardSize(bar, pos);
   const d = { left: px - A.left, right: A.right - px, top: py - A.top, bottom: A.bottom - py };
   const edge = Object.keys(d).reduce((a, b) => (d[b] < d[a] ? b : a));
@@ -1196,14 +1338,41 @@ function snapToSide(bar, pos, px, py) {
     const span = A.right - A.left - w;
     t = span > 0 ? (px - A.left - w / 2) / span : 0.5;
   } else {
-    const from = A.top + h;
-    const span = A.bottom - h - from - w;
+    const clear = Math.max(h, cornerSize());
+    const from = A.top + clear;
+    const span = A.bottom - clear - from - w;
     t = span > 0 ? (py - from - w / 2) / span : 0.5;
   }
   return { edge, t: Math.round(Math.min(1, Math.max(0, t)) * 1000) / 1000 };
 }
 
+// Side card vs square corner card.
+function setCardShape(bar, edge) {
+  const corner = isCorner(edge);
+  bar.classList.toggle('corner', corner);
+  if (corner) {
+    bar.style.width = '';
+    bar.style.height = '';
+    const side = cornerSide(bar) + 'px';
+    bar.style.width = side;
+    bar.style.height = side;
+  } else {
+    bar.style.width = '';
+    bar.style.height = '';
+  }
+}
+
+// Screen rotation of a card's content (used to turn its commander damage popup the same way).
+function cardContentRotation(row, p) {
+  if (!row.classList.contains('free-bar')) return 0;
+  const lay = getLayout();
+  const pos = lay && lay[p];
+  if (!pos) return 0;
+  return EDGE_ROT[pos.edge] + (isCorner(pos.edge) ? 45 : 0);
+}
+
 function placeBar(bar, pos) {
+  setCardShape(bar, pos.edge);
   const c = cardCenter(bar, pos);
   bar.style.left = c.x + 'px';
   bar.style.top = c.y + 'px';
@@ -1368,7 +1537,7 @@ armConfirm($('edit-reset'), 'Tap again to reset', () => {
   setLayout(null);
   exitEditMode();
 });
-window.addEventListener('resize', () => { if (game) renderBars(false); });
+window.addEventListener('resize', () => { cornerCache = null; if (game) renderBars(false); });
 
 /* ---------- END OF GAME ---------- */
 let pendingRecord = null;

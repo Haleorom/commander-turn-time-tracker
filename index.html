@@ -174,7 +174,7 @@
   <!-- FREE-POSITIONED LIFE BARS (custom layout) -->
   <div id="bars-layer" class="bars-layer hidden"></div>
   <div id="edit-bar" class="edit-toolbar hidden">
-    <span class="small muted">Drag a card along the sides · ⤡ resizes (tap resets)</span>
+    <span class="small muted">Drag a card along the sides or into a corner · ⤡ resizes (tap resets)</span>
     <div class="edit-buttons">
       <button id="edit-reset" class="btn btn-danger">Reset layout</button>
       <button id="edit-done" class="btn btn-primary">Done</button>
@@ -203,6 +203,18 @@
         <button id="cmd-cancel" class="btn">Cancel</button>
         <button id="cmd-save" class="btn btn-primary">Save</button>
       </div>
+    </div>
+  </div>
+
+  <!-- COMMANDER DAMAGE LIST (shield icon on a card), turned like its card -->
+  <div id="cmdlist-layer" class="cmdlist-layer hidden">
+    <div id="cmdlist" class="cmdlist" role="dialog" aria-label="Commander damage taken">
+      <div class="cmdlist-head">
+        <strong id="cmdlist-title"></strong>
+        <button id="cmdlist-close" class="cmdlist-close" aria-label="Close">×</button>
+      </div>
+      <div class="cmdlist-sub">Commander damage taken</div>
+      <div id="cmdlist-rows" class="cmdlist-rows"></div>
     </div>
   </div>
 
